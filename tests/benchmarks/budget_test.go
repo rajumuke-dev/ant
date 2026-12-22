@@ -374,6 +374,28 @@ func TestPgxAllocationBudgets(t *testing.T) {
 	require.LessOrEqual(t, row, 2.1)
 	require.LessOrEqual(t, fixed, 40.0)
 
+	// A raw statement with no LIMIT: First must read only the row it returns, not
+	// copy every row into a buffer (#629). Two collections empty the buffer pool.
+	runtime.GC()
+	runtime.GC()
+
+	size = budgetLarge
+
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+
+	if _, err := ant.Raw[User](db, "SELECT * FROM users ORDER BY id").First(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	runtime.ReadMemStats(&after)
+
+	copied := after.TotalAlloc - before.TotalAlloc
+	t.Logf("%d bytes for a raw First of %d rows", copied, budgetLarge)
+
+	require.Less(t, copied, uint64(budgetLarge*50))
+
 	size = 1
 
 	find := testing.AllocsPerRun(200, func() {
